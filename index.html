@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Breakout">
+<meta name="apple-mobile-web-app-title" content="Momentum">
 <meta name="theme-color" content="#0f1419">
-<title>Breakout-Scanner</title>
+<title>Momentum</title>
 <style>
 :root{--bg:#07090d;--tx:#f2f5f9;--mut:#7d8898;--dim:#4a5361;--line:rgba(255,255,255,.07);--buy:#3ddc97;--sell:#ff5d6c;--amber:#ffc24d;--acc:#5ad1ff}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -61,116 +61,34 @@ h1 span{color:var(--acc)}
 .basis{margin-top:7px;font-size:10.5px;line-height:1.4;color:var(--mut);opacity:.85}
 .kv{display:flex;flex-wrap:wrap;gap:2px 14px;margin-top:9px;font-size:12.5px;color:var(--mut)}
 .kv b{color:var(--tx);font-size:15px;font-weight:700}.kv b.a{color:var(--amber)}
+
+.tabs{display:flex;gap:6px;margin:0 0 12px}
+.tabs button{flex:1;padding:10px 0;border-radius:12px;border:1px solid var(--line);background:rgba(255,255,255,.03);color:var(--mut);font:700 14px -apple-system,system-ui,sans-serif}
+.tabs button.on{color:var(--tx);background:rgba(90,209,255,.14);border-color:rgba(90,209,255,.45)}
+[hidden]{display:none!important}
+.sec{margin:16px 2px 6px;font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--mut);font-weight:700}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border-radius:10px;padding:6px 9px;font-size:13px;font-weight:700;background:rgba(255,255,255,.05);border:1px solid var(--line)}
+.chip small{display:block;font-size:10px;font-weight:500;color:var(--mut)}
+.chip.k{border-color:rgba(61,220,151,.5);color:var(--buy)}.chip.v{border-color:rgba(255,93,108,.5);color:var(--sell)}
+.row{display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--line);border-radius:14px;margin-bottom:6px;background:rgba(255,255,255,.03)}
+.row .rk{width:22px;color:var(--dim);font-size:12px;font-weight:700}
+.row .mid{flex:1;min-width:0}.row .mid b{font-size:16px}.row .mid span{display:block;color:var(--mut);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .rt{text-align:right;font-size:12px;color:var(--mut)}.row .rt b{display:block;font-size:15px;color:var(--tx)}
+.pos{color:var(--buy)!important}.neg{color:var(--sell)!important}
+.perf{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+table.t{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:8px}table.t td,table.t th{padding:5px 4px;text-align:right;border-bottom:1px solid var(--line)}table.t th{color:var(--mut);font-weight:600;font-size:10.5px}table.t td:first-child,table.t th:first-child{text-align:left}
+.rule{margin-top:14px;font-size:11.5px;line-height:1.45;color:var(--mut);border:1px dashed var(--line);border-radius:14px;padding:10px 12px}
 </style>
 </head>
 <body>
-<header><h1>Break<span>out</span></h1><button class="round" id="reload" aria-label="Aktualisieren">↻</button></header>
-<div class="status"><div class="ixs" id="ixs"></div><div class="meta" id="meta">Lade …</div></div>
-<div id="list"></div>
-<div class="foot">Keine Anlageberatung</div>
+<header><h1>Mo<span>mentum</span></h1><button class="round" id="reload" aria-label="Aktualisieren">↻</button></header>
+<div id="mom"></div>
+<div class="foot">Keine Anlageberatung · Handel auf eigenes Risiko</div>
 <script>
 const $=s=>document.querySelector(s);
-const f0=x=>x.toLocaleString("de-DE",{maximumFractionDigits:0});
-const IV={};   // Istwerte der Leitindizes (Schluss, SMA50)
 const f=x=>x.toLocaleString("de-DE",{minimumFractionDigits:2,maximumFractionDigits:2});
-const sma=(a,n)=>a.length<n?null:a.slice(-n).reduce((x,y)=>x+y,0)/n;
-const max=a=>a.reduce((x,y)=>y>x?y:x,-Infinity);
-function atr(h,l,c,n=14){const tr=[];for(let i=1;i<c.length;i++)tr.push(Math.max(h[i]-l[i],Math.abs(h[i]-c[i-1]),Math.abs(l[i]-c[i-1])));return sma(tr,n)}
-
-/* ---------- Leitindex ---------- */
-/* Leitindex: .DE → DAX · übriges Europa → STOXX 600 · NASDAQ-gelistet → NASDAQ 100 · übrige US-Aktien → S&P 500 */
-const INDICES=[["^GSPC","S&P 500"],["^NDX","NASDAQ"],["^GDAXI","DAX"],["^STOXX","STOXX 600"]];
-const NASDAQ=["NMS","NGM","NCM"];
-const idxOf=(t,exch)=>t.endsWith(".DE")?"^GDAXI":t.includes(".")?"^STOXX":NASDAQ.includes(exch)?"^NDX":"^GSPC";
-function indexOK(d){
-  if(!d)return false;
-  const c=d.c,n=c.length;if(n<60)return false;
-  return c[n-1]>sma(c,50) && sma(c,20)>=sma(c.slice(0,n-5),20);
-}
-
-/* ---------- Kriterien ---------- */
-function analyse(d,t){
-  const {c,h,l,v}=d,n=c.length,p=c[n-1];
-  const r={liq:false,trend:false,brk:false,vol:false,ik:idxOf(t,d.exch)};
-  if(n<225)return r;
-  const s50=sma(c,50),s200=sma(c,200),s50b=sma(c.slice(0,n-10),50),s200b=sma(c.slice(0,n-20),200);
-  const avgV=sma(v.slice(0,n-1),20);
-  r.liq=avgV*p*(d.cur==="GBp"?0.01:1)>=20e6;
-  r.trend=p>s50&&p>s200&&s50>s50b&&s200>=s200b&&p<=1.2*s50;
-  const R=max(c.slice(n-41,n-1));                 // 40-Tage-Schlusshoch vor dem Ausbruchstag
-  const dist=(p/R-1)*100;
-  r.brk=p>=R*1.005&&p<=R*1.03;
-  const vf=avgV>0?v[n-1]/avgV:0;
-  r.vol=vf>=1.5;
-  const a=atr(h,l,c),stop=R-0.5*a,riskAbs=p-stop,risk=riskAbs/p*100;
-  r.setup=risk>=2.5&&risk<=4;
-  const target=p+2*riskAbs,H250=max(h.slice(-251,-1));
-  Object.assign(r,{s50,s200,avgV,lastV:v[n-1],p,R,dist,vf,stop,risk,target,gain:(target/p-1)*100,maxBuy:(target+1.5*stop)/2.5,
-    hinder:H250>p&&H250<target?H250:null,cur:d.cur,name:d.name,date:d.date});
-  return r;
-}
-
-/* ---------- Anzeige ---------- */
-const mio=x=>x>=1e6?(x/1e6).toLocaleString("de-DE",{maximumFractionDigits:2})+" Mio.":Math.round(x/1e3)+" Tsd.";
-const basis=r=>`<div class="basis">Schlusskurs ${fd(r.date).slice(0,6)} <b>${f(r.p)}</b> · Widerstand ${f(r.R)} · SMA50 ${f(r.s50)} · SMA200 ${f(r.s200)}</div>`;
 const fd=ts=>new Date(ts*1000).toLocaleDateString("de-DE");
-const INAME=Object.fromEntries(INDICES);
-/* Was fehlt einer Aktie noch zum Signal? Gewicht 2 = Grundvoraussetzung, 1 = Ausbruchsbedingung */
-function missing(x,idx){
-  const r=x.r,m=[];let w=0;
-  const add=(wt,t)=>{m.push(t);w+=wt};
-  if(!r.liq)add(2,"Umsatz zu gering");
-  if(!r.trend)add(2,"Trend nicht intakt");
-  if(idx[r.ik]!==true)add(2,"Leitindex "+INAME[r.ik]+(idx[r.ik]===false?" schwach":" ohne Daten"));
-  if(!r.brk)add(1,r.dist<0?"Kurs "+f(-r.dist)+" % unter Widerstand "+f(r.R):r.dist<0.5?"erst "+f(r.dist)+" % über Widerstand (nötig ≥ 0,5 %)":"schon "+f(r.dist)+" % über Widerstand (max. 3 %)");
-  if(!r.vol)add(1,"Volumen "+f(r.vf)+"× (nötig 1,5×)");
-  if(r.brk&&!r.setup)add(1,"Risiko "+f(r.risk)+" % (nötig 2,5–4 %)");
-  const gap=Math.max(0,0.5-r.dist)+Math.max(0,r.dist-3)+Math.max(0,1.5-r.vf)*2;
-  return {m,w,gap};
-}
-function render(res,idx,missingData){
-  const stale=genTs&&(Date.now()/1000-genTs)>4*86400;
-  const hits=res.filter(x=>x.r.liq&&x.r.trend&&x.r.brk&&x.r.vol&&idx[x.r.ik]&&x.r.setup);
-  hits.sort((a,b)=>b.r.vf-a.r.vf||Math.abs(a.r.dist-1)-Math.abs(b.r.dist-1));
-  $("#ixs").innerHTML=INDICES.map(([k,n])=>{const v=idx[k];
-    const q=IV[k];const info=q?`${f0(q.c)} · ${q.c>=q.s50?"+":"−"}${f(Math.abs((q.c/q.s50-1)*100))} %`:"keine Daten";
-    return `<div class="ix ${v===true?"on":v===false?"off":""}"><i></i><div><b>${n}</b><small>${info}</small></div></div>`}).join("");
-  const lastD=res.length?Math.max(...res.map(x=>x.r.date||0)):0;
-  $("#meta").innerHTML=`<span><b>${res.length}</b> Aktien geprüft${missingData.length?` · ${missingData.length} ohne Daten`:""}</span><span>Schlusskurs <b>${fd(lastD)}</b>${stale?` · <span style="color:var(--amber)">veraltet</span>`:""}</span>`;
-  if(hits.length){
-    $("#list").innerHTML=hits.map(({t,r})=>`
-  <div class="card">
-    <div class="top"><div><span class="sym">${t}</span><span class="nm">${(r.name||"").slice(0,20)}</span></div><span class="big">+${f(r.gain)} %</span></div>
-    <div class="tiles">
-      <div class="tile s"><small>Stop</small><b>${f(r.stop)}</b><em>−${f(r.risk)} %</em></div>
-      <div class="tile k"><small>Kaufen bis</small><b>${f(r.maxBuy)}</b><em>Limit-Order</em></div>
-      <div class="tile z"><small>Ziel</small><b>${f(r.target)}</b><em>+${f(r.gain)} %</em></div>
-    </div>
-    <div class="info"><span>Ausbruch +${f(r.dist)} %</span><span>Vol. ${f(r.vf)}×</span><span class="w">⚠ Zahlen prüfen</span>${r.hinder?`<span class="w">Hoch ${f(r.hinder)} vor Ziel</span>`:""}</div>
-    ${basis(r)}
-  </div>`).join("");
-    return;
-  }
-  if(!res.length){
-    $("#list").innerHTML=`<div class="none"><b>Keine Kursdaten</b><span>Bitte später aktualisieren.</span></div>`;return;
-  }
-  const near=res.map(x=>({...x,...missing(x,idx)})).sort((a,b)=>a.w-b.w||a.gap-b.gap).slice(0,3);
-  $("#list").innerHTML=`<div class="note"><b>Noch kein Kaufsignal</b>Keine Aktie erfüllt alle Kriterien. Das sind die 3 aussichtsreichsten – nur zum Beobachten, <u>noch kein Kauf</u>.</div>`+
-  near.map(({t,r,m})=>`
-  <div class="card watch">
-    <div class="top"><div><span class="sym">${t}</span><span class="nm">${(r.name||"").slice(0,18)}</span></div><span class="tag">BEOBACHTEN</span></div>
-    <div class="tiles">
-      <div class="tile t"><small>Schlusskurs</small><b>${f(r.p)}</b><em>${r.cur}</em></div>
-      <div class="tile a"><small>Ausbruch ab</small><b>${f(r.R*1.005)}</b><em>darüber schließen</em></div>
-      <div class="tile t"><small>Volumen</small><b>${f(r.vf)}×</b><em>nötig 1,5×</em></div>
-    </div>
-    <div class="miss">Fehlt: ${m.join(" · ")||"–"}</div>
-    ${basis(r)}
-  </div>`).join("");
-}
-/* ---------- Daten: kommen aus data.json (jeden Abend vom Nachtjob erstellt) ---------- */
-const RAW="https://raw.githubusercontent.com/HannesAIDev/breakout/main/data.json";
-const errs=[];let genTs=0,busy=false;
 async function getJSON(url){
   let to;
   const limit=new Promise((_,rej)=>{to=setTimeout(()=>rej(new Error("Zeitüberschreitung")),15000)});
@@ -180,40 +98,73 @@ async function getJSON(url){
     return await Promise.race([r.json(),limit]);
   }finally{clearTimeout(to)}
 }
-async function tryUrl(u,label){
-  try{const d=await getJSON(u);if(d&&d.symbols)return d;errs.push(label+": ungültige Datei")}
-  catch(e){errs.push(label+": "+(e.message||"Fehler"))}
-  return null;
-}
-async function loadData(){
-  errs.length=0;const t=Date.now();
-  let best=await tryUrl("data.json?t="+t,"data.json");
-  if(!best||(Date.now()/1000-best.generated)>30*3600){          // Seite hinkt hinterher: direkt bei GitHub nachsehen
-    const alt=await tryUrl(RAW+"?t="+t,"raw.githubusercontent.com");
-    if(alt&&(!best||alt.generated>best.generated))best=alt;
+/* ---------- Momentum ---------- */
+const RAWM="https://raw.githubusercontent.com/HannesAIDev/breakout/main/momentum.json";
+const esc=x=>String(x||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const pc=x=>(x>=0?"+":"−")+f(Math.abs(x*100))+" %";
+async function loadMom(){
+  let best=null;
+  for(const u of ["momentum.json?t="+Date.now(),RAWM+"?t="+Date.now()]){
+    try{const d=await getJSON(u);if(d&&d.log&&(!best||d.generated>best.generated))best=d;if(best&&(Date.now()/1000-best.generated)<30*3600)break}catch(e){}
   }
   return best;
 }
-function showError(){
-  $("#ixs").innerHTML=INDICES.map(([k,n])=>`<div class="ix"><i></i><b>${n}</b></div>`).join("");
-  $("#meta").innerHTML='<span><b>0</b> Aktien geprüft</span><span>keine Kursdaten</span>';
-  $("#list").innerHTML=`<div class="none"><b>Keine Kursdaten</b><span>Der Nachtjob hat noch keine Daten geliefert. In GitHub unter Actions „Kurse aktualisieren" einmal von Hand starten.</span><div class="err">${[...new Set(errs)].join("<br>")}</div></div>`;
+function nextMonthEnd(){
+  const n=new Date(),d=new Date(n.getFullYear(),n.getMonth()+1,0);
+  while(d.getDay()===0||d.getDay()===6)d.setDate(d.getDate()-1);
+  if(d<new Date(n.getFullYear(),n.getMonth(),n.getDate())){const e=new Date(n.getFullYear(),n.getMonth()+2,0);while(e.getDay()===0||e.getDay()===6)e.setDate(e.getDate()-1);return e}
+  return d;
 }
+function periods(m){
+  const out=[];
+  m.log.forEach((e,i)=>{
+    const last=i===m.log.length-1,src=last?m.now:e.exit;
+    if(!src)return;
+    const rs=e.picks.map(p=>{const q=src.p[p.t];return q==null?null:q/p.p-1}).filter(x=>x!==null);
+    if(!rs.length)return;
+    out.push({a:e.date,b:src.date,r:rs.reduce((x,y)=>x+y,0)/rs.length,sp:src.sp/e.sp-1,open:last});
+  });
+  return out;
+}
+function renderMom(m){
+  const el=$("#mom");
+  if(!m||!m.log||!m.log.length){el.innerHTML=`<div class="none"><b>Noch keine Momentum-Liste</b><span>In GitHub unter Actions „Kurse aktualisieren" einmal von Hand starten. Danach erscheint hier die Liste.</span></div>`;return}
+  const cur=m.log[m.log.length-1],prev=m.log.length>1?m.log[m.log.length-2]:null;
+  const cs=new Set(cur.picks.map(p=>p.t)),ps=prev?new Set(prev.picks.map(p=>p.t)):new Set();
+  const buy=cur.picks.filter(p=>!ps.has(p.t)),sell=prev?prev.picks.filter(p=>!cs.has(p.t)):[],hold=cur.picks.filter(p=>ps.has(p.t));
+  const stale=(Date.now()/1000-m.generated)>4*86400;
+  const per=periods(m);
+  let cum=1,cumS=1;per.forEach(x=>{cum*=1+x.r;cumS*=1+x.sp});
+  const cls=x=>x>=0?"pos":"neg";
+  const rows=cur.picks.map((p,i)=>{
+    const q=m.now.p[p.t],ch=q==null?null:q/p.p-1;
+    return `<div class="row"><span class="rk">${i+1}</span><div class="mid"><b>${esc(p.t)}</b><span>${esc((p.n||"").slice(0,26))} · 12-1 Mon. ${pc(p.s)}</span></div>
+    <div class="rt"><b>${q==null?"–":f(q)}</b><span class="${ch==null?"":cls(ch)}">${ch==null?"":pc(ch)} seit ${fd(cur.date).slice(0,5)}.</span></div></div>`}).join("");
+  const chip=(p,c)=>`<div class="chip ${c}">${esc(p.t)}<small>${f(p.p)}</small></div>`;
+  el.innerHTML=`
+  <div class="note" style="background:rgba(90,209,255,.08);border-color:rgba(90,209,255,.35);color:var(--acc)"><b>Liste vom ${fd(cur.date)}${stale?" · veraltet":""}</b>Nächste Neuberechnung nach Börsenschluss am ${nextMonthEnd().toLocaleDateString("de-DE",{day:"numeric",month:"numeric"})} – Gleicher Betrag je Aktie, kein Stop.</div>
+  <div class="sec">${prev?"Was zu tun ist":"Erste Liste – alles kaufen"}</div>
+  <div class="card"><div class="sec" style="margin:0 0 6px">Kaufen (${buy.length})</div><div class="chips">${buy.map(p=>chip(p,"k")).join("")||"<span class='nm'>nichts</span>"}</div>
+  ${prev?`<div class="sec" style="margin:12px 0 6px">Verkaufen (${sell.length})</div><div class="chips">${sell.map(p=>chip(p,"v")).join("")||"<span class='nm'>nichts</span>"}</div>
+  <div class="sec" style="margin:12px 0 6px">Behalten (${hold.length})</div><div class="chips">${hold.map(p=>chip(p,"")).join("")||"<span class='nm'>nichts</span>"}</div>`:""}
+  <div class="basis">Preis = Schlusskurs am Stichtag. Du kaufst am nächsten Börsentag, der Preis kann abweichen.</div></div>
+  <div class="sec">Top ${cur.picks.length} nach Momentum</div>${rows}
+  <div class="sec">Bisheriger Verlauf (Vorwärtstest)</div>
+  <div class="card">${per.length?`<div class="perf">
+    <div class="tile"><small>Seit Start</small><b class="${cls(cum-1)}">${pc(cum-1)}</b><em>Momentum</em></div>
+    <div class="tile"><small>S&amp;P 500</small><b class="${cls(cumS-1)}">${pc(cumS-1)}</b><em>Vergleich</em></div>
+    <div class="tile"><small>Differenz</small><b class="${cls(cum-cumS)}">${pc(cum-cumS)}</b><em>%-Punkte</em></div></div>
+    <table class="t"><tr><th>Zeitraum</th><th>Momentum</th><th>S&amp;P 500</th></tr>${per.map(x=>`<tr><td>${fd(x.a).slice(0,6)}–${fd(x.b).slice(0,6)}${x.open?" (läuft)":""}</td><td class="${cls(x.r)}">${pc(x.r)}</td><td class="${cls(x.sp)}">${pc(x.sp)}</td></tr>`).join("")}</table>
+    <div class="basis">Brutto, ohne Gebühren. Kosten bei 1 € pro Trade ca. 0,1 % je getauschter Aktie.</div>`:`<span class="nm">Noch kein Verlauf – erste Auswertung nach den nächsten Handelstagen.</span>`}</div>
+  <div class="rule"><b style="color:var(--tx)">Regel:</b> Jeden Monatsende die ${cur.picks.length} US-Aktien (S&amp;P 500 und NASDAQ 100) mit der höchsten Rendite der letzten 12 Monate ohne den letzten Monat. Je Aktie gleicher Betrag, nur getauschte Aktien handeln.<br><b style="color:var(--tx)">Stand:</b> Im Rückblick (10 Jahre) stark, aber mit verzerrten Daten. Der Vorwärtstest oben zeigt, ob es wirklich hält. Mit Rückgängen von 20–40 % ist zu rechnen. Keine Anlageberatung.</div>`;
+}
+
+let busy=false;
 async function run(){
   if(busy)return;busy=true;
-  $("#meta").textContent="Lade Kurse …";$("#reload").classList.add("spin");
-  $("#list").innerHTML='<div class="sk"></div><div class="sk"></div>';
-  const data=await loadData();
-  if(!data){showError();$("#reload").classList.remove("spin");busy=false;return}
-  genTs=data.generated;
-  const res=[],idx={};
-  for(const t of Object.keys(data.symbols)){
-    if(t.startsWith("^"))continue;
-    const d=data.symbols[t];
-    if(d&&d.c&&d.c.length>=225)res.push({t,r:analyse(d,t)});
-  }
-  INDICES.forEach(([k])=>{const d=data.symbols[k];idx[k]=d?indexOK(d):null;if(d)IV[k]={c:d.c[d.c.length-1],s50:sma(d.c,50)}});
-  render(res,idx,[]);
+  $("#reload").classList.add("spin");
+  $("#mom").innerHTML='<div class="sk"></div><div class="sk"></div>';
+  renderMom(await loadMom());
   $("#reload").classList.remove("spin");busy=false;
 }
 $("#reload").onclick=run;

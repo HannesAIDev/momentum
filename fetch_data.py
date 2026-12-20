@@ -1,22 +1,165 @@
 #!/usr/bin/env python3
-"""Holt Tageskurse (1 Jahr) für alle Aktien und die vier Leitindizes von Yahoo Finance
-und schreibt sie nach data.json. Läuft jeden Abend per GitHub Actions.
-Die Aktienliste der App ergibt sich aus dieser Datei: hier ändern = App ändern."""
-import json, os, sys, time, urllib.error, urllib.parse, urllib.request
+"""Holt Tageskurse (1 Jahr) für alle Aktien aus S&P 500, NASDAQ 100, DAX 40, Euro Stoxx 50
+sowie STOXX Europe 600 und die vier Leitindizes von Yahoo Finance und schreibt sie nach data.json.
+Läuft jeden Abend per GitHub Actions.
+data.json enthält nur Aktien, die Umsatz und Trend erfüllen (sonst wäre die Datei zu groß);
+"checked" ist die Zahl aller geprüften Aktien."""
+import html.parser, json, os, sys, time, urllib.error, urllib.parse, urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
-TICKERS = [
-    "NVDA", "AMD", "AVGO", "TSLA", "META", "NFLX", "AMZN", "GOOGL", "ORCL", "CRM",
-    "NOW", "PANW", "ANET", "CRWD", "LRCX", "AMAT", "KLAC", "SNPS", "CDNS", "MU",
-    "UBER", "ISRG", "LLY", "GS", "MS", "ETN", "GE", "QCOM", "DECK", "WSM",
-    "EME", "FIX", "TOL", "BLD", "ONTO", "MEDP", "NVT", "EXP", "LII", "FND",
-    "OC", "ASML.AS", "ADYEN.AS", "PRX.AS", "RAND.AS", "IFX.DE", "RHM.DE", "ENR.DE", "DBK.DE", "CBK.DE",
-    "ADS.DE", "SIE.DE", "SAP.DE", "AIR.PA", "SAF.PA", "DSY.PA", "MC.PA", "KER.PA", "NOVO-B.CO", "ERIC-B.ST",
-    "ATCO-A.ST", "RR.L", "BA.L", "UCG.MI",
-]
+# Europa: DAX 40 + Euro Stoxx 50 (Yahoo-Kürzel). Nicht mehr erreichbare Kürzel werden übersprungen.
+EUROPE = """
+ADS.DE AIR.DE ALV.DE BAS.DE BAYN.DE BEI.DE BMW.DE BNR.DE CBK.DE CON.DE DTG.DE DBK.DE DB1.DE DHL.DE
+DTE.DE EOAN.DE ENR.DE FRE.DE FME.DE HNR1.DE HEI.DE HEN3.DE IFX.DE MBG.DE MRK.DE MTX.DE MUV2.DE
+P911.DE PAH3.DE QIA.DE RHM.DE RWE.DE SAP.DE SRT3.DE SIE.DE SHL.DE SY1.DE VOW3.DE VNA.DE ZAL.DE
+ASML.AS ADYEN.AS INGA.AS PRX.AS AD.AS HEIA.AS UNA.AS
+AI.PA BNP.PA CS.PA DG.PA EL.PA ENGI.PA KER.PA OR.PA MC.PA RMS.PA SAF.PA SAN.PA SU.PA TTE.PA DSY.PA SGO.PA BN.PA RI.PA
+BBVA.MC SAN.MC IBE.MC ITX.MC AMS.MC
+ENEL.MI ENI.MI ISP.MI UCG.MI RACE.MI
+NDA-FI.HE KNEBV.HE ABI.BR
+""".split()
 INDICES = ["^GSPC", "^NDX", "^GDAXI", "^STOXX"]
-OUT = "data.json"
+OUT, UNI, EMAP = "data.json", "universe.json", "europe_map.json"
+STOXX_PDF = "https://www.stoxx.com/document/Bookmarks/CurrentComponents/SXXP.pdf"
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/124.0 Safari/537.36")
+WIKI = {"S&P 500": ("https://en.wikipedia.org/wiki/List_of_S%26P_500_companies", 450),
+        "NASDAQ 100": ("https://en.wikipedia.org/wiki/Nasdaq-100", 80)}
+
+class Constituents(html.parser.HTMLParser):
+    """Liest die erste Spalte der Tabelle mit id="constituents"."""
+    def __init__(self):
+        super().__init__(); self.on = False; self.depth = 0; self.col = -1; self.cell = None; self.out = []
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "table" and a.get("id") == "constituents": self.on = True; self.depth = 1; return
+        if not self.on: return
+        if tag == "table": self.depth += 1
+        elif tag == "tr": self.col = -1
+        elif tag in ("td", "th"): self.col += 1; self.cell = [] if self.col == 0 else None
+    def handle_endtag(self, tag):
+        if not self.on: return
+        if tag == "table":
+            self.depth -= 1
+            if self.depth == 0: self.on = False
+        elif tag in ("td", "th") and self.cell is not None:
+            self.out.append("".join(self.cell).strip()); self.cell = None
+    def handle_data(self, data):
+        if self.on and self.cell is not None: self.cell.append(data)
+
+def wiki_list(url, minimum):
+    req = urllib.request.Request(url, headers={"User-Agent": "breakout-scanner/1.0 (GitHub Actions)"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        p = Constituents(); p.feed(r.read().decode("utf-8", "replace"))
+    out = []
+    for x in p.out:
+        x = x.split()[0].replace(".", "-") if x.split() else ""
+        if x and x.upper() not in ("SYMBOL", "TICKER") and x.replace("-", "").isalnum():
+            out.append(x)
+    if len(out) < minimum:
+        raise ValueError("zu wenige Einträge (%d)" % len(out))
+    return out
+
+def universe():
+    """US-Listen von Wikipedia (aktuell), bei Fehler letzter Stand aus universe.json."""
+    us, notes = [], []
+    for name, (url, mn) in WIKI.items():
+        try:
+            l = wiki_list(url, mn); us += l; notes.append("%s: %d" % (name, len(l)))
+        except Exception as e:
+            notes.append("%s: FEHLER %s" % (name, e))
+    ok = all("FEHLER" not in n for n in notes)
+    if ok:
+        us = list(dict.fromkeys(us))
+        json.dump(us, open(UNI, "w"))
+    else:
+        try:
+            us = json.load(open(UNI)); notes.append("verwende gespeicherte Liste (%d)" % len(us))
+        except Exception:
+            us = []
+    print("Listen:", "; ".join(notes))
+    return list(dict.fromkeys(us + europe_universe()))
+
+# ---- STOXX Europe 600: offizielle Bestandsliste (PDF, nur Firmennamen) -> Yahoo-Kürzel ----
+COUNTRY = {"Switzerland": ".SW", "Netherlands": ".AS", "Denmark": ".CO", "Spain": ".MC", "France": ".PA",
+           "Germany": ".DE", "Great Britain": ".L", "Italy": ".MI", "Sweden": ".ST", "Norway": ".OL",
+           "Belgium": ".BR", "Finland": ".HE", "Ireland": ".IR", "Austria": ".VI", "Portugal": ".LS",
+           "Luxembourg": ".PA", "Poland": ".WA", "Greece": ".AT"}
+SECTOR = ["Food, Beverage & Tobacco", "Technology", "Health Care", "Financial Services", "Banks",
+          "Industrial Goods & Services", "Insurance", "Utilities", "Consumer Products & Services", "Energy",
+          "Chemicals", "Basic Resources", "Construction & Materials", "Telecommunications",
+          "Personal Care, Drug & Grocery Stores", "Retail", "Travel & Leisure", "Media", "Real Estate",
+          "Automobiles & Parts"]
+
+def parse_components(text):
+    """Zeilen wie 'ATLAS COPCO A Industrial Goods & Services Sweden 0.35' -> (Name, Land)."""
+    import re
+    out = []
+    for line in text.splitlines():
+        m = re.match(r"^(.*\S)\s+(\d+\.\d+)\s*$", line.strip())
+        if not m: continue
+        rest = m.group(1)
+        land = next((c for c in sorted(COUNTRY, key=len, reverse=True) if rest.endswith(" " + c)), None)
+        if not land: continue
+        rest = rest[: -len(land)].rstrip()
+        sec = next((x for x in sorted(SECTOR, key=len, reverse=True) if rest.endswith(" " + x)), None)
+        if not sec: continue
+        name = rest[: -len(sec)].strip()
+        if name: out.append((name, land))
+    return out
+
+def stoxx_components():
+    import io
+    from pypdf import PdfReader
+    req = urllib.request.Request(STOXX_PDF, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        data = r.read()
+    text = "\n".join((p.extract_text() or "") for p in PdfReader(io.BytesIO(data)).pages)
+    return list(dict.fromkeys(parse_components(text)))
+
+def yahoo_resolve(name, land, search=None):
+    """Sucht das Yahoo-Kürzel zum Firmennamen. Nur Treffer im richtigen Land und mit passendem Namen."""
+    suf = COUNTRY[land]
+    q = urllib.parse.quote(name)
+    url = "https://query2.finance.yahoo.com/v1/finance/search?q=%s&quotesCount=8&newsCount=0" % q
+    try:
+        if search: res = search(name)
+        else:
+            req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/json"})
+            with urllib.request.urlopen(req, timeout=20) as r:
+                res = json.load(r).get("quotes", [])
+    except Exception:
+        return None
+    word = "".join(ch for ch in name.lower().split()[0] if ch.isalnum())
+    for x in res:
+        sym = x.get("symbol", "")
+        nm = ((x.get("longname") or "") + " " + (x.get("shortname") or "")).lower()
+        nm = "".join(ch if ch.isalnum() or ch == " " else "" for ch in nm)
+        if x.get("quoteType") == "EQUITY" and sym.endswith(suf) and (len(word) < 3 or word[:5] in nm.replace(" ", "")):
+            return sym
+    return None
+
+def europe_universe(components=None, search=None, pause=0.25):
+    """DAX/Euro Stoxx 50 (feste Liste) + STOXX Europe 600 (aus offizieller Liste, mit Zwischenspeicher)."""
+    try: emap = json.load(open(EMAP))
+    except Exception: emap = {}
+    try:
+        comps = components if components is not None else stoxx_components()
+        note = "STOXX-Liste: %d Namen" % len(comps)
+    except Exception as e:
+        comps = []; note = "STOXX-Liste FEHLER %s (nur Zwischenspeicher)" % e
+    neu = 0
+    for name, land in comps:
+        key = name + "|" + land
+        if emap.get(key) is None:                  # neu oder bisher nicht gefunden
+            emap[key] = yahoo_resolve(name, land, search)
+            neu += 1
+            time.sleep(pause)
+    if comps:
+        json.dump(emap, open(EMAP, "w"), ensure_ascii=False, indent=0, sort_keys=True)
+    found = [v for v in emap.values() if v]
+    print("%s; Kürzel gefunden: %d, nicht gefunden: %d (neu gesucht: %d)" % (note, len(found), len(emap) - len(found), neu))
+    return list(dict.fromkeys(EUROPE + found))
 
 def r4(x):
     return round(float(x), 4)
@@ -56,32 +199,64 @@ def get(sym):
             time.sleep(3)
     return None
 
-def main(fetch=get, pause=0.4):
+def sma(a, n):
+    return sum(a[-n:]) / n
+
+def vorfilter(d):
+    """Gleiche Regeln wie in der App: Umsatz und Trend. Gibt (liq, trend) zurück."""
+    c, v = d["c"], d["v"]; n = len(c); p = c[-1]
+    if n < 225: return False, False
+    s50, s200 = sma(c, 50), sma(c, 200)
+    s50b, s200b = sma(c[:n-10], 50), sma(c[:n-20], 200)
+    avgV = sma(v[:n-1], 20)
+    liq = avgV * p * (0.01 if d["cur"] == "GBp" else 1) >= 20e6
+    trend = p > s50 and p > s200 and s50 > s50b and s200 >= s200b and p <= 1.2 * s50
+    return liq, trend
+
+def main(fetch=get, pause=0.05, tickers=None, workers=4):
+    tickers = tickers if tickers is not None else universe()
     try:
         old = json.load(open(OUT, encoding="utf-8"))["symbols"]
     except Exception:
         old = {}
+    names = list(tickers) + INDICES
+    def one(sym):
+        time.sleep(pause)
+        return sym, fetch(sym)
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        got = list(ex.map(one, names))
     symbols, failed = {}, []
-    for sym in TICKERS + INDICES:
-        d = fetch(sym)
-        if d is None and sym in old:
-            d = old[sym]                             # alten Stand behalten, wenn heute nichts kam
+    for sym, d in got:
+        if d is None and sym in old and sym.startswith("^"):
+            d = old[sym]                             # nur Indizes: alten Stand behalten
         if d is None:
             failed.append(sym)
         else:
             symbols[sym] = d
-        time.sleep(pause)
-    ok = len(symbols)
-    total = len(TICKERS) + len(INDICES)
-    print("geladen: %d / %d" % (ok, total))
+    stocks = [s for s in tickers if s in symbols]
+    print("geladen: %d von %d Aktien" % (len(stocks), len(tickers)))
     if failed:
-        print("ohne Daten:", ", ".join(failed))
+        print("ohne Daten (%d): %s" % (len(failed), ", ".join(failed)))
     missing_idx = [i for i in INDICES if i not in symbols]
-    if ok < total * 0.5 or missing_idx:
+    if len(stocks) < len(tickers) * 0.5 or len(stocks) < 30 or missing_idx:
         print("FEHLER: zu wenig Daten (Indizes fehlen: %s). data.json bleibt unverändert." % missing_idx)
         sys.exit(1)
+    keep, liq_only = {}, []
+    checked = 0
+    for s in stocks:
+        d = symbols[s]
+        if len(d["c"]) < 225: continue
+        checked += 1
+        liq, trend = vorfilter(d)
+        if liq and trend: keep[s] = d
+        elif liq: liq_only.append(s)
+    for s in liq_only[:max(0, 12 - len(keep))]:      # damit die Beobachtungsliste nie leer ist
+        keep[s] = symbols[s]
+    for i in INDICES:
+        keep[i] = symbols[i]
+    print("geprüft: %d · gespeichert (Umsatz+Trend): %d" % (checked, len(keep) - len(INDICES)))
     with open(OUT, "w", encoding="utf-8") as f:
-        json.dump({"generated": int(time.time()), "symbols": symbols}, f, separators=(",", ":"))
+        json.dump({"generated": int(time.time()), "checked": checked, "symbols": keep}, f, separators=(",", ":"))
 
 if __name__ == "__main__":
     main()

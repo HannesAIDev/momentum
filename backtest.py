@@ -30,7 +30,7 @@ def load(sym):
             m = res["meta"]
             if len(c) < 300:
                 return None
-            return dict(o=o, h=h, l=l, c=c, v=v, d=d, cur=m.get("currency", ""), exch=m.get("exchangeName", ""))
+            return dict(o=o, h=h, l=l, c=c, v=v, d=d, cur=m.get("currency", ""), exch=m.get("exchangeName", ""), name=m.get("shortName", ""))
         except Exception:
             time.sleep(3 * (attempt + 1))
     return None
@@ -169,44 +169,45 @@ def kurz(tr):
     if not s: return "| 0 | - | - | - |"
     return "| %d | %s | %s | %.2f |" % (s["n"], pct(s["win"]), pct(s["exp"]), s["pf"])
 
-def varianten(data, iok):
+def varianten(data, iok, TICK):
     L = ["## Varianten im Vergleich", "",
          "Jede Variante wird in zwei Zeitraeumen gezeigt. Eine Aenderung ist nur glaubwuerdig, wenn sie in **beiden** Haelften besser ist als die Basis.", "",
          "| Variante | Zeitraum | Trades | Trefferquote | Ø pro Trade | Profit-Faktor |", "|---|---|---|---|---|---|"]
     for name, ch in VARIANTEN:
         P = dict(BASIS); P.update(ch); tr = []
-        for t in fd.TICKERS:
+        for t in TICK:
             if t in data: tr += trades_for(t, data[t], iok, True, P)
         for lab, f in (("gesamt", lambda x: True), ("bis 2021", lambda x: x["year"] <= 2021), ("ab 2022", lambda x: x["year"] >= 2022)):
             L.append("| %s | %s %s" % (name, lab, kurz([x for x in tr if f(x)])))
     return "\n".join(L) + "\n"
 
-def main(fetch=load, pause=0.4):
+def main(fetch=load, pause=0.3, tickers=None):
+    TICK = tickers if tickers is not None else fd.universe()
     data = {}
-    for s in fd.TICKERS + fd.INDICES:
+    for s in TICK + fd.INDICES:
         d = fetch(s)
         if d: data[s] = d
         else: print("ohne Daten:", s)
         time.sleep(pause)
-    if any(i not in data for i in fd.INDICES) or len(data) < 40:
+    if any(i not in data for i in fd.INDICES) or len(data) < 30:
         print("FEHLER: zu wenig Daten"); sys.exit(1)
     iok = {i: index_ok(data[i]) for i in fd.INDICES}
     base, noidx = [], []
-    for t in fd.TICKERS:
+    for t in TICK:
         if t in data:
             base += trades_for(t, data[t], iok, True)
             noidx += trades_for(t, data[t], iok, False)
     years = sorted({time.gmtime(data[i]["d"][0]).tm_year for i in fd.INDICES})
     head = ["# Backtest Breakout-Scanner", "",
             "Aktien mit Daten: %d von %d · Zeitraum ca. %s bis heute · Kosten pro Trade angenommen: %.1f %%" % (
-                len([t for t in fd.TICKERS if t in data]), len(fd.TICKERS), years[0], KOSTEN*100), "",
+                len([t for t in TICK if t in data]), len(TICK), years[0], KOSTEN*100), "",
             "**Wichtige Einschränkungen**",
             "- Die Aktienliste wurde heute ausgewählt, also nachdem sich viele davon gut entwickelt haben (Survivorship-Bias). Das macht die Ergebnisse **zu optimistisch**.",
             "- Quartalszahlen sind nicht herausgefiltert. In der Praxis sollst du diese Trades auslassen.",
             "- Tageskerzen: Wenn Stop und Ziel am selben Tag erreicht werden, zählt der Stop (vorsichtig).",
             "- Jeder Trade wird einzeln gezählt, ohne Kapitalgrenze (mehrere Positionen gleichzeitig möglich).",
-            "- Index-Daten: S&P 500, NASDAQ 100, DAX, STOXX 600 wie in der App.", ""]
-    md = "\n".join(head) + report("Regeln wie in der App", base) + "\n" + report("Zum Vergleich: ohne Index-Filter", noidx) + "\n" + varianten(data, iok)
+            "- Aktienuniversum: heutige Mitglieder von S&P 500, NASDAQ 100, DAX 40 und Euro Stoxx 50 wie in der App. Index-Filter wie in der App.", ""]
+    md = "\n".join(head) + report("Regeln wie in der App", base) + "\n" + report("Zum Vergleich: ohne Index-Filter", noidx) + "\n" + varianten(data, iok, TICK)
     open("backtest.md", "w", encoding="utf-8").write(md)
     json.dump({"base": stats(base), "ohne_index": stats(noidx), "trades": base}, open("backtest.json", "w"), separators=(",", ":"))
     print(md)

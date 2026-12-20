@@ -65,19 +65,7 @@ h1 span{color:var(--acc)}
 <div id="list"></div>
 <div class="foot">Keine Anlageberatung</div>
 <script>
-const DEFAULT=[
-/* USA Large Caps: liquide Trendwerte mit 2-4 % Tagesschwankung */
-"NVDA","AMD","AVGO","TSLA","META","NFLX","AMZN","GOOGL","ORCL","CRM","NOW","PANW","ANET","CRWD","LRCX","AMAT","KLAC","SNPS","CDNS","MU",
-"UBER","ISRG","LLY","GS","MS","ETN","GE","QCOM",
-/* USA Mid Caps */
-"DECK","WSM","EME","FIX","TOL","BLD","ONTO","MEDP","NVT","EXP","LII","FND","OC",
-/* Europa */
-"ASML.AS","ADYEN.AS","PRX.AS","RAND.AS","IFX.DE","RHM.DE","ENR.DE","DBK.DE","CBK.DE","ADS.DE","SIE.DE","SAP.DE",
-"AIR.PA","SAF.PA","DSY.PA","MC.PA","KER.PA","NOVO-B.CO","ERIC-B.ST","ATCO-A.ST","RR.L","BA.L","UCG.MI"];
-const CK="breakout-cache-v3",FRESH=30*60*1000;   // Ergebnisse 30 Min. zwischenspeichern
-let cacheR={};try{cacheR=JSON.parse(localStorage.getItem(CK)||"{}")}catch(e){}
 const $=s=>document.querySelector(s);
-const list=DEFAULT;
 const f=x=>x.toLocaleString("de-DE",{minimumFractionDigits:2,maximumFractionDigits:2});
 const sma=(a,n)=>a.length<n?null:a.slice(-n).reduce((x,y)=>x+y,0)/n;
 const max=a=>a.reduce((x,y)=>y>x?y:x,-Infinity);
@@ -116,52 +104,6 @@ function analyse(d,t){
   return r;
 }
 
-/* ---------- Daten (nur echte Kurse) ---------- */
-const Y="/v8/finance/chart/";
-const ROUTES=[
-  [t=>"https://query1.finance.yahoo.com"+Y+t,"Yahoo direkt"],
-  [t=>"https://corsproxy.io/?url="+encodeURIComponent("https://query1.finance.yahoo.com"+Y+t),"corsproxy.io"],
-  [t=>"https://api.allorigins.win/raw?url="+encodeURIComponent("https://query1.finance.yahoo.com"+Y+t),"allorigins.win"],
-  [t=>"https://api.codetabs.com/v1/proxy?quest="+encodeURIComponent("https://query2.finance.yahoo.com"+Y+t),"codetabs.com"]
-];
-const stat=ROUTES.map(()=>({ok:0,fail:0})),errs=[];
-async function getJSON(url){
-  /* Zeitlimit ohne AbortSignal (wird in manchen Vorschau-Umgebungen nicht unterstützt) */
-  let to;
-  const limit=new Promise((_,rej)=>{to=setTimeout(()=>rej(new Error("Zeitüberschreitung")),9000)});
-  try{
-    const r=await Promise.race([fetch(url),limit]);
-    if(r.status===404){const e=new Error("404");e.nf=true;throw e}
-    if(!r.ok)throw new Error("HTTP "+r.status);
-    return await Promise.race([r.json(),limit]);
-  }finally{clearTimeout(to)}
-}
-const cache={};
-async function load(t){
-  if(t in cache)return cache[t];
-  const q=encodeURIComponent(t)+"?range=1y&interval=1d";
-  const order=ROUTES.map((_,i)=>i).filter(i=>stat[i].ok>0||stat[i].fail<3).sort((a,b)=>stat[b].ok-stat[a].ok);
-  for(const i of order){
-    let j;
-    try{j=await getJSON(ROUTES[i][0](q))}
-    catch(e){if(e.nf)return cache[t]=null;stat[i].fail++;errs.push(ROUTES[i][1]+": "+(e.message||"Netzwerkfehler"));continue}
-    stat[i].ok++;
-    try{
-      const r=j.chart.result[0],q0=r.indicators.quote[0],ts=r.timestamp;
-      let end=ts.length;
-      const reg=r.meta.currentTradingPeriod&&r.meta.currentTradingPeriod.regular;
-      if(reg&&Date.now()/1000<reg.end&&ts[end-1]>=reg.start)end--;   // laufenden Handelstag nicht verwenden
-      const c=[],h=[],l=[],v=[],d=[];
-      for(let k=0;k<end;k++)if(q0.close[k]!=null&&q0.high[k]!=null&&q0.low[k]!=null){c.push(q0.close[k]);h.push(q0.high[k]);l.push(q0.low[k]);v.push(q0.volume[k]||0);d.push(ts[k])}
-      if(c.length<60)return cache[t]=null;
-      return cache[t]={c,h,l,v,cur:r.meta.currency||"",exch:r.meta.exchangeName||"",name:r.meta.shortName||"",date:d[d.length-1]};
-    }catch(e){return cache[t]=null}
-  }
-  return cache[t]=null;
-}
-async function pool(items,fn,n=6){const out=[];let i=0;
-  await Promise.all(Array.from({length:n},async()=>{while(i<items.length){const k=i++;out[k]=await fn(items[k])}}));return out}
-
 /* ---------- Anzeige ---------- */
 const fd=ts=>new Date(ts*1000).toLocaleDateString("de-DE");
 const INAME=Object.fromEntries(INDICES);
@@ -179,12 +121,13 @@ function missing(x,idx){
   return {m,w,gap};
 }
 function render(res,idx,missingData){
+  const stale=genTs&&(Date.now()/1000-genTs)>4*86400;
   const hits=res.filter(x=>x.r.liq&&x.r.trend&&x.r.brk&&x.r.vol&&idx[x.r.ik]&&x.r.setup);
   hits.sort((a,b)=>b.r.vf-a.r.vf||Math.abs(a.r.dist-1)-Math.abs(b.r.dist-1));
   $("#ixs").innerHTML=INDICES.map(([k,n])=>{const v=idx[k];
     return `<div class="ix ${v===true?"on":v===false?"off":""}" title="${v===true?"über SMA50":v===false?"unter SMA50":"keine Daten"}"><i></i><b>${n}</b></div>`}).join("");
   const lastD=res.length?Math.max(...res.map(x=>x.r.date||0)):0;
-  $("#meta").innerHTML=`<span><b>${res.length}</b> Aktien geprüft${missingData.length?` · ${missingData.length} ohne Daten`:""}</span><span>Schluss <b>${fd(lastD)}</b></span>`;
+  $("#meta").innerHTML=`<span><b>${res.length}</b> Aktien geprüft${missingData.length?` · ${missingData.length} ohne Daten`:""}</span><span>Schluss <b>${fd(lastD)}</b>${stale?` · <span style="color:var(--amber)">veraltet</span>`:""}</span>`;
   if(hits.length){
     $("#list").innerHTML=hits.map(({t,r})=>`
   <div class="card">
@@ -214,44 +157,56 @@ function render(res,idx,missingData){
     <div class="miss">Fehlt: ${m.join(" · ")||"–"}</div>
   </div>`).join("");
 }
+/* ---------- Daten: kommen aus data.json (jeden Abend vom Nachtjob erstellt) ---------- */
+const RAW="https://raw.githubusercontent.com/HannesAIDev/breakout/main/data.json";
+const errs=[];let genTs=0,busy=false;
+async function getJSON(url){
+  let to;
+  const limit=new Promise((_,rej)=>{to=setTimeout(()=>rej(new Error("Zeitüberschreitung")),15000)});
+  try{
+    const r=await Promise.race([fetch(url,{cache:"no-store"}),limit]);
+    if(!r.ok)throw new Error("HTTP "+r.status);
+    return await Promise.race([r.json(),limit]);
+  }finally{clearTimeout(to)}
+}
+async function tryUrl(u,label){
+  try{const d=await getJSON(u);if(d&&d.symbols)return d;errs.push(label+": ungültige Datei")}
+  catch(e){errs.push(label+": "+(e.message||"Fehler"))}
+  return null;
+}
+async function loadData(){
+  errs.length=0;const t=Date.now();
+  let best=await tryUrl("data.json?t="+t,"data.json");
+  if(!best||(Date.now()/1000-best.generated)>30*3600){          // Seite hinkt hinterher: direkt bei GitHub nachsehen
+    const alt=await tryUrl(RAW+"?t="+t,"raw.githubusercontent.com");
+    if(alt&&(!best||alt.generated>best.generated))best=alt;
+  }
+  return best;
+}
 function showError(){
   $("#ixs").innerHTML=INDICES.map(([k,n])=>`<div class="ix"><i></i><b>${n}</b></div>`).join("");
   $("#meta").innerHTML='<span><b>0</b> Aktien geprüft</span><span>keine Kursdaten</span>';
-  $("#list").innerHTML=`<div class="none"><b>Keine Kursdaten</b><span>Die Kursabfrage ist fehlgeschlagen. Internet prüfen und ↻ tippen.</span><div class="err">${[...new Set(errs)].slice(0,4).join("<br>")}</div></div>`;
+  $("#list").innerHTML=`<div class="none"><b>Keine Kursdaten</b><span>Der Nachtjob hat noch keine Daten geliefert. In GitHub unter Actions „Kurse aktualisieren" einmal von Hand starten.</span><div class="err">${[...new Set(errs)].join("<br>")}</div></div>`;
 }
-let busy=false;
-async function run(force){
-  if(busy)return;busy=true;errs.length=0;
+async function run(){
+  if(busy)return;busy=true;
   $("#meta").textContent="Lade Kurse …";$("#reload").classList.add("spin");
   $("#list").innerHTML='<div class="sk"></div><div class="sk"></div>';
-  const now=Date.now(),fresh=e=>e&&now-e.at<FRESH;
-  const todo=list.filter(t=>force||!fresh(cacheR[t]));
-  let done=0;const raw={};
-  await pool(todo,async t=>{raw[t]=await load(t);done++;$("#meta").textContent="Lade Kurse … "+done+" / "+todo.length},8);
-  const haveData=list.some(t=>raw[t]||(raw[t]===undefined&&fresh(cacheR[t])));
-  if(!haveData){showError();$("#reload").classList.remove("spin");busy=false;return}
-  const res=[],missing=[];
-  list.forEach(t=>{
-    let r;
-    if(raw[t]!==undefined){if(!raw[t]){missing.push(t);return}r=analyse(raw[t],t);cacheR[t]={at:now,r}}
-    else r=cacheR[t].r;
-    res.push({t,r});
-  });
-  $("#meta").textContent="Lade Indizes …";
-  const idxTodo=INDICES.map(x=>x[0]).filter(k=>force||!fresh(cacheR["idx:"+k]));
-  const rawI={};
-  await pool(idxTodo,async k=>{rawI[k]=await load(k)},4);
-  const idx={};
-  INDICES.forEach(([k])=>{
-    if(rawI[k]!==undefined){idx[k]=rawI[k]?indexOK(rawI[k]):null;if(rawI[k])cacheR["idx:"+k]={at:now,ok:idx[k]}}
-    else idx[k]=cacheR["idx:"+k].ok;
-  });
-  for(const k in cacheR)if(!k.startsWith("idx:")&&!list.includes(k))delete cacheR[k];
-  try{localStorage.setItem(CK,JSON.stringify(cacheR))}catch(e){}
-  render(res,idx,missing);$("#reload").classList.remove("spin");busy=false;
+  const data=await loadData();
+  if(!data){showError();$("#reload").classList.remove("spin");busy=false;return}
+  genTs=data.generated;
+  const res=[],idx={};
+  for(const t of Object.keys(data.symbols)){
+    if(t.startsWith("^"))continue;
+    const d=data.symbols[t];
+    if(d&&d.c&&d.c.length>=60)res.push({t,r:analyse(d,t)});
+  }
+  INDICES.forEach(([k])=>{const d=data.symbols[k];idx[k]=d?indexOK(d):null});
+  render(res,idx,[]);
+  $("#reload").classList.remove("spin");busy=false;
 }
-$("#reload").onclick=()=>{for(const k in cache)delete cache[k];stat.forEach(x=>x.fail=0);run(true)};
-run(false);
+$("#reload").onclick=run;
+run();
 </script>
 </body>
 </html>

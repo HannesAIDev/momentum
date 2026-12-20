@@ -83,6 +83,18 @@ def wiki_list(url, minimum):
         raise ValueError("Tabelle nicht gefunden oder zu klein (%d Einträge, %d Tabellen)" % (len(out), len(p.tables)))
     return out
 
+ALT_CSV = {"S&P 500": "https://raw.githubusercontent.com/datasets/s-and-p-500-companies/main/data/constituents.csv"}
+
+def csv_list(url, minimum):
+    import csv, io
+    req = urllib.request.Request(url, headers={"User-Agent": WIKI_UA})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        rows = list(csv.DictReader(io.StringIO(r.read().decode("utf-8", "replace"))))
+    out = [x["Symbol"].strip().replace(".", "-") for x in rows if x.get("Symbol", "").strip()]
+    if len(out) < minimum:
+        raise ValueError("CSV zu klein (%d)" % len(out))
+    return out
+
 def universe():
     """US-Listen von Wikipedia (aktuell), bei Fehler letzter Stand aus universe.json."""
     us, notes = [], []
@@ -90,7 +102,14 @@ def universe():
         try:
             l = wiki_list(url, mn); us += l; notes.append("%s: %d" % (name, len(l)))
         except Exception as e:
-            notes.append("%s: FEHLER %s" % (name, e))
+            err = str(e)
+            if name in ALT_CSV:
+                try:
+                    l = csv_list(ALT_CSV[name], mn); us += l
+                    notes.append("%s: %d (Ersatzquelle, Wikipedia: %s)" % (name, len(l), err[:150])); continue
+                except Exception as e2:
+                    err += " | Ersatzquelle: %s" % e2
+            notes.append("%s: FEHLER %s" % (name, err))
     ok = all("FEHLER" not in n for n in notes)
     if ok:
         us = list(dict.fromkeys(us))

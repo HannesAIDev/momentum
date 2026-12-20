@@ -8,6 +8,7 @@ import fetch_data as fd
 
 KOSTEN = 0.002          # 0,2 % Roundtrip für Gebühren und Spread (Annahme)
 MAX_TAGE = 10
+BASIS = dict(vol=1.5, hold=10, tgt=2.0, exitR=True)
 
 def load(sym):
     import urllib.request, urllib.parse
@@ -52,7 +53,7 @@ def index_ok(d):
         ok[d["d"][i]] = c[i] > s50 and s20 >= s20b
     return sorted(ok), ok
 
-def trades_for(t, d, iok, use_index=True):
+def trades_for(t, d, iok, use_index=True, P=BASIS):
     o, h, l, c, v, ds = d["o"], d["h"], d["l"], d["c"], d["v"], d["d"]
     n = len(c); Pc = prefix(c); Pv = prefix(v)
     tr = [0.0] + [max(h[i]-l[i], abs(h[i]-c[i-1]), abs(l[i]-c[i-1])) for i in range(1, n)]
@@ -63,7 +64,7 @@ def trades_for(t, d, iok, use_index=True):
         j = bisect_right(keys, ts) - 1
         return j >= 0 and okd[keys[j]]
     out = []; i = 220
-    while i < n - 12:
+    while i < n - 22:
         p = c[i]
         s50 = (Pc[i+1]-Pc[i-49])/50; s50b = (Pc[i-9]-Pc[i-59])/50
         s200 = (Pc[i+1]-Pc[i-199])/200; s200b = (Pc[i-19]-Pc[i-219])/200
@@ -71,7 +72,7 @@ def trades_for(t, d, iok, use_index=True):
         if avgV * p * fx < 20e6 or not (p > s50 and p > s200 and s50 > s50b and s200 >= s200b and p <= 1.2*s50):
             i += 1; continue
         R = max(c[i-40:i])
-        if not (R*1.005 <= p <= R*1.03) or c[i-1] > R or v[i] < 1.5*avgV:
+        if not (R*1.005 <= p <= R*1.03) or c[i-1] > R or v[i] < P['vol']*avgV:
             i += 1; continue
         if use_index and not idx_good(ds[i]):
             i += 1; continue
@@ -79,7 +80,7 @@ def trades_for(t, d, iok, use_index=True):
         stop = R - 0.5*atr; risk = (p-stop)/p
         if not (0.025 <= risk <= 0.04):
             i += 1; continue
-        target = p + 2*(p-stop); maxbuy = (target + 1.5*stop)/2.5
+        target = p + P['tgt']*(p-stop); maxbuy = (target + 1.5*stop)/2.5
         e = i + 1
         op = o[e]
         if op > p*1.01: i += 1; continue
@@ -89,7 +90,7 @@ def trades_for(t, d, iok, use_index=True):
         if fill <= stop: i += 1; continue
         # Haltephase
         exit_p = None; why = ""
-        for k in range(MAX_TAGE):
+        for k in range(P['hold']):
             j = e + k
             if j >= n: break
             if k > 0:
@@ -97,9 +98,9 @@ def trades_for(t, d, iok, use_index=True):
                 if o[j] >= target: exit_p, why = o[j], "Ziel (Lücke)"; break
             if l[j] <= stop: exit_p, why = stop, "Stop"; break
             if h[j] >= target: exit_p, why = target, "Ziel"; break
-            if c[j] < R: exit_p, why = c[j], "Schluss unter Widerstand"; break
+            if P['exitR'] and c[j] < R: exit_p, why = c[j], "Schluss unter Widerstand"; break
             if not idx_good(ds[j]) and use_index: exit_p, why = c[j], "Index unter SMA50"; break
-            if k == MAX_TAGE - 1: exit_p, why = c[j], "10 Tage"; break
+            if k == P['hold'] - 1: exit_p, why = c[j], "%d Tage" % P['hold']; break
         if exit_p is None:
             break
         ret = exit_p/fill - 1 - KOSTEN
@@ -155,6 +156,31 @@ def report(name, tr):
             L.append("%s: %d Trades, Trefferquote %s, Ø %s" % (lab, len(g), pct(sum(1 for x in g if x["ret"] > 0)/len(g)), pct(sum(x["ret"] for x in g)/len(g))))
     return "\n".join(L) + "\n"
 
+VARIANTEN = [
+    ("Basis (Regeln wie in der App)", {}),
+    ("Haltedauer 15 statt 10 Tage", dict(hold=15)),
+    ("Volumen mind. 2,0x statt 1,5x", dict(vol=2.0)),
+    ("Ziel 3x Risiko statt 2x", dict(tgt=3.0)),
+    ("Ohne Ausstieg bei Schluss unter Widerstand", dict(exitR=False)),
+]
+
+def kurz(tr):
+    s = stats(tr)
+    if not s: return "| 0 | - | - | - |"
+    return "| %d | %s | %s | %.2f |" % (s["n"], pct(s["win"]), pct(s["exp"]), s["pf"])
+
+def varianten(data, iok):
+    L = ["## Varianten im Vergleich", "",
+         "Jede Variante wird in zwei Zeitraeumen gezeigt. Eine Aenderung ist nur glaubwuerdig, wenn sie in **beiden** Haelften besser ist als die Basis.", "",
+         "| Variante | Zeitraum | Trades | Trefferquote | Ø pro Trade | Profit-Faktor |", "|---|---|---|---|---|---|"]
+    for name, ch in VARIANTEN:
+        P = dict(BASIS); P.update(ch); tr = []
+        for t in fd.TICKERS:
+            if t in data: tr += trades_for(t, data[t], iok, True, P)
+        for lab, f in (("gesamt", lambda x: True), ("bis 2021", lambda x: x["year"] <= 2021), ("ab 2022", lambda x: x["year"] >= 2022)):
+            L.append("| %s | %s %s" % (name, lab, kurz([x for x in tr if f(x)])))
+    return "\n".join(L) + "\n"
+
 def main(fetch=load, pause=0.4):
     data = {}
     for s in fd.TICKERS + fd.INDICES:
@@ -180,7 +206,7 @@ def main(fetch=load, pause=0.4):
             "- Tageskerzen: Wenn Stop und Ziel am selben Tag erreicht werden, zählt der Stop (vorsichtig).",
             "- Jeder Trade wird einzeln gezählt, ohne Kapitalgrenze (mehrere Positionen gleichzeitig möglich).",
             "- Index-Daten: S&P 500, NASDAQ 100, DAX, STOXX 600 wie in der App.", ""]
-    md = "\n".join(head) + report("Regeln wie in der App", base) + "\n" + report("Zum Vergleich: ohne Index-Filter", noidx)
+    md = "\n".join(head) + report("Regeln wie in der App", base) + "\n" + report("Zum Vergleich: ohne Index-Filter", noidx) + "\n" + varianten(data, iok)
     open("backtest.md", "w", encoding="utf-8").write(md)
     json.dump({"base": stats(base), "ohne_index": stats(noidx), "trades": base}, open("backtest.json", "w"), separators=(",", ":"))
     print(md)

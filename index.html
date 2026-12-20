@@ -23,8 +23,8 @@ h1 span{color:var(--acc)}
 .spin{animation:sp 1s linear infinite}@keyframes sp{to{transform:rotate(360deg)}}
 .status{border:1px solid var(--line);background:rgba(255,255,255,.03);border-radius:16px;padding:11px 12px 9px;margin-bottom:12px}
 .ixs{display:flex;justify-content:space-between;gap:6px}
-.ix{display:flex;align-items:center;gap:6px;min-width:0}
-.ix i{width:8px;height:8px;border-radius:50%;background:var(--dim);flex:none}
+.ix{display:flex;align-items:flex-start;gap:6px;min-width:0}
+.ix i{width:8px;height:8px;border-radius:50%;background:var(--dim);flex:none;margin-top:4px}
 .ix.on i{background:var(--buy);box-shadow:0 0 0 3px rgba(61,220,151,.15)}
 .ix.off i{background:var(--sell);box-shadow:0 0 0 3px rgba(255,93,108,.15)}
 .ix b{font-size:11.5px;font-weight:650;white-space:nowrap}
@@ -57,6 +57,10 @@ h1 span{color:var(--acc)}
 .tile.t b{color:var(--tx)}.tile.a b{color:var(--amber)}
 .miss{margin-top:8px;font-size:11.5px;color:var(--amber);line-height:1.4}
 .err{margin-top:12px;text-align:left;font:11px/1.5 ui-monospace,Menlo,monospace;color:var(--mut);word-break:break-all}
+.ix small{display:block;font-size:10px;color:var(--mut);margin-top:1px;white-space:nowrap}
+.basis{margin-top:7px;font-size:10.5px;line-height:1.4;color:var(--mut);opacity:.85}
+.kv{display:flex;flex-wrap:wrap;gap:2px 14px;margin-top:9px;font-size:12.5px;color:var(--mut)}
+.kv b{color:var(--tx);font-size:15px;font-weight:700}.kv b.a{color:var(--amber)}
 </style>
 </head>
 <body>
@@ -66,6 +70,8 @@ h1 span{color:var(--acc)}
 <div class="foot">Keine Anlageberatung</div>
 <script>
 const $=s=>document.querySelector(s);
+const f0=x=>x.toLocaleString("de-DE",{maximumFractionDigits:0});
+const IV={};   // Istwerte der Leitindizes (Schluss, SMA50)
 const f=x=>x.toLocaleString("de-DE",{minimumFractionDigits:2,maximumFractionDigits:2});
 const sma=(a,n)=>a.length<n?null:a.slice(-n).reduce((x,y)=>x+y,0)/n;
 const max=a=>a.reduce((x,y)=>y>x?y:x,-Infinity);
@@ -99,12 +105,14 @@ function analyse(d,t){
   const a=atr(h,l,c),stop=R-0.5*a,riskAbs=p-stop,risk=riskAbs/p*100;
   r.setup=risk>=2.5&&risk<=4;
   const target=p+2*riskAbs,H250=max(h.slice(-251,-1));
-  Object.assign(r,{p,R,dist,vf,stop,risk,target,gain:(target/p-1)*100,maxBuy:(target+1.5*stop)/2.5,
+  Object.assign(r,{s50,s200,avgV,lastV:v[n-1],p,R,dist,vf,stop,risk,target,gain:(target/p-1)*100,maxBuy:(target+1.5*stop)/2.5,
     hinder:H250>p&&H250<target?H250:null,cur:d.cur,name:d.name,date:d.date});
   return r;
 }
 
 /* ---------- Anzeige ---------- */
+const mio=x=>x>=1e6?(x/1e6).toLocaleString("de-DE",{maximumFractionDigits:2})+" Mio.":Math.round(x/1e3)+" Tsd.";
+const basis=r=>`<div class="basis">Schlusskurs ${fd(r.date).slice(0,6)} <b>${f(r.p)}</b> · Widerstand ${f(r.R)} · SMA50 ${f(r.s50)} · SMA200 ${f(r.s200)}</div>`;
 const fd=ts=>new Date(ts*1000).toLocaleDateString("de-DE");
 const INAME=Object.fromEntries(INDICES);
 /* Was fehlt einer Aktie noch zum Signal? Gewicht 2 = Grundvoraussetzung, 1 = Ausbruchsbedingung */
@@ -125,19 +133,21 @@ function render(res,idx,missingData){
   const hits=res.filter(x=>x.r.liq&&x.r.trend&&x.r.brk&&x.r.vol&&idx[x.r.ik]&&x.r.setup);
   hits.sort((a,b)=>b.r.vf-a.r.vf||Math.abs(a.r.dist-1)-Math.abs(b.r.dist-1));
   $("#ixs").innerHTML=INDICES.map(([k,n])=>{const v=idx[k];
-    return `<div class="ix ${v===true?"on":v===false?"off":""}" title="${v===true?"über SMA50":v===false?"unter SMA50":"keine Daten"}"><i></i><b>${n}</b></div>`}).join("");
+    const q=IV[k];const info=q?`${f0(q.c)} · ${q.c>=q.s50?"+":"−"}${f(Math.abs((q.c/q.s50-1)*100))} %`:"keine Daten";
+    return `<div class="ix ${v===true?"on":v===false?"off":""}"><i></i><div><b>${n}</b><small>${info}</small></div></div>`}).join("");
   const lastD=res.length?Math.max(...res.map(x=>x.r.date||0)):0;
-  $("#meta").innerHTML=`<span><b>${res.length}</b> Aktien geprüft${missingData.length?` · ${missingData.length} ohne Daten`:""}</span><span>Schluss <b>${fd(lastD)}</b>${stale?` · <span style="color:var(--amber)">veraltet</span>`:""}</span>`;
+  $("#meta").innerHTML=`<span><b>${res.length}</b> Aktien geprüft${missingData.length?` · ${missingData.length} ohne Daten`:""}</span><span>Schlusskurs <b>${fd(lastD)}</b>${stale?` · <span style="color:var(--amber)">veraltet</span>`:""}</span>`;
   if(hits.length){
     $("#list").innerHTML=hits.map(({t,r})=>`
   <div class="card">
     <div class="top"><div><span class="sym">${t}</span><span class="nm">${(r.name||"").slice(0,20)}</span></div><span class="big">+${f(r.gain)} %</span></div>
     <div class="tiles">
       <div class="tile s"><small>Stop</small><b>${f(r.stop)}</b><em>−${f(r.risk)} %</em></div>
-      <div class="tile k"><small>Kaufen bis</small><b>${f(r.maxBuy)}</b><em>Schluss ${f(r.p)}</em></div>
+      <div class="tile k"><small>Kaufen bis</small><b>${f(r.maxBuy)}</b><em>Limit-Order</em></div>
       <div class="tile z"><small>Ziel</small><b>${f(r.target)}</b><em>+${f(r.gain)} %</em></div>
     </div>
     <div class="info"><span>Ausbruch +${f(r.dist)} %</span><span>Vol. ${f(r.vf)}×</span><span class="w">⚠ Zahlen prüfen</span>${r.hinder?`<span class="w">Hoch ${f(r.hinder)} vor Ziel</span>`:""}</div>
+    ${basis(r)}
   </div>`).join("");
     return;
   }
@@ -150,11 +160,12 @@ function render(res,idx,missingData){
   <div class="card watch">
     <div class="top"><div><span class="sym">${t}</span><span class="nm">${(r.name||"").slice(0,18)}</span></div><span class="tag">BEOBACHTEN</span></div>
     <div class="tiles">
-      <div class="tile t"><small>Schluss</small><b>${f(r.p)}</b><em>${r.cur}</em></div>
-      <div class="tile a"><small>Ausbruch ab</small><b>${f(r.R*1.005)}</b><em>Schluss darüber</em></div>
+      <div class="tile t"><small>Schlusskurs</small><b>${f(r.p)}</b><em>${r.cur}</em></div>
+      <div class="tile a"><small>Ausbruch ab</small><b>${f(r.R*1.005)}</b><em>darüber schließen</em></div>
       <div class="tile t"><small>Volumen</small><b>${f(r.vf)}×</b><em>nötig 1,5×</em></div>
     </div>
     <div class="miss">Fehlt: ${m.join(" · ")||"–"}</div>
+    ${basis(r)}
   </div>`).join("");
 }
 /* ---------- Daten: kommen aus data.json (jeden Abend vom Nachtjob erstellt) ---------- */
@@ -199,9 +210,9 @@ async function run(){
   for(const t of Object.keys(data.symbols)){
     if(t.startsWith("^"))continue;
     const d=data.symbols[t];
-    if(d&&d.c&&d.c.length>=60)res.push({t,r:analyse(d,t)});
+    if(d&&d.c&&d.c.length>=225)res.push({t,r:analyse(d,t)});
   }
-  INDICES.forEach(([k])=>{const d=data.symbols[k];idx[k]=d?indexOK(d):null});
+  INDICES.forEach(([k])=>{const d=data.symbols[k];idx[k]=d?indexOK(d):null;if(d)IV[k]={c:d.c[d.c.length-1],s50:sma(d.c,50)}});
   render(res,idx,[]);
   $("#reload").classList.remove("spin");busy=false;
 }

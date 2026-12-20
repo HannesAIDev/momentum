@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Holt Tageskurse (1 Jahr) für alle Aktien aus S&P 500, NASDAQ 100, DAX 40, Euro Stoxx 50
+"""Holt Tageskurse (2 Jahre) für alle Aktien aus S&P 500, NASDAQ 100, DAX 40, Euro Stoxx 50
 sowie STOXX Europe 600 und die vier Leitindizes von Yahoo Finance und schreibt sie nach data.json.
 Läuft jeden Abend per GitHub Actions.
 data.json enthält nur Aktien, die Umsatz und Trend erfüllen (sonst wäre die Datei zu groß);
@@ -18,8 +18,9 @@ BBVA.MC SAN.MC IBE.MC ITX.MC AMS.MC
 ENEL.MI ENI.MI ISP.MI UCG.MI RACE.MI
 NDA-FI.HE KNEBV.HE ABI.BR
 """.split()
-INDICES = ["^GSPC", "^NDX", "^GDAXI", "^STOXX"]
-OUT, UNI, EMAP = "data.json", "universe.json", "europe_map.json"
+INDICES = ["^GSPC"]
+OUT, UNI, EMAP, MOM = "data.json", "universe.json", "europe_map.json", "momentum.json"
+NMOM = 20                                         # Zahl der Momentum-Aktien
 STOXX_PDF = "https://www.stoxx.com/document/Bookmarks/CurrentComponents/SXXP.pdf"
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/124.0 Safari/537.36")
@@ -127,7 +128,7 @@ def universe():
                 notes.append("feste US-Liste im Programm (%d)" % len(US_FALLBACK))
         us = list(dict.fromkeys(us))
     print("Listen:", "; ".join(notes))
-    return list(dict.fromkeys(us + europe_universe()))
+    return list(dict.fromkeys(us))
 
 # ---- STOXX Europe 600: offizielle Bestandsliste (PDF, nur Firmennamen) -> Yahoo-Kürzel ----
 COUNTRY = {"Switzerland": ".SW", "Netherlands": ".AS", "Denmark": ".CO", "Spain": ".MC", "France": ".PA",
@@ -227,7 +228,7 @@ def parse(j):
             v.append(int(q["volume"][i] or 0)); d.append(ts[i])
     if len(c) < 60:
         return None
-    return {"c": c[-260:], "h": h[-260:], "l": l[-260:], "v": v[-260:], "date": d[-1],
+    return {"c": c[-300:], "h": h[-300:], "l": l[-300:], "v": v[-300:], "date": d[-1],
             "cur": meta.get("currency", ""), "exch": meta.get("exchangeName", ""),
             "name": meta.get("shortName", "")}
 
@@ -235,7 +236,7 @@ def get(sym):
     q = urllib.parse.quote(sym)
     for attempt in range(4):
         host = "query1" if attempt % 2 == 0 else "query2"
-        url = "https://%s.finance.yahoo.com/v8/finance/chart/%s?range=1y&interval=1d" % (host, q)
+        url = "https://%s.finance.yahoo.com/v8/finance/chart/%s?range=2y&interval=1d" % (host, q)
         req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=20) as r:
@@ -261,6 +262,56 @@ def vorfilter(d):
     liq = avgV * p * (0.01 if d["cur"] == "GBp" else 1) >= 20e6
     trend = p > s50 and p > s200 and s50 > s50b and s200 >= s200b and p <= 1.2 * s50
     return liq, trend
+
+
+def momentum_score(c):
+    """12-1-Monats-Momentum: Rendite von vor 252 bis vor 21 Handelstagen (wie im Backtest)."""
+    n = len(c)
+    if n < 253: return None
+    return c[n - 22] / c[n - 253] - 1
+
+def month_end(ts):
+    """True, wenn der Handelstag der letzte Werktag seines Monats ist."""
+    t = time.gmtime(ts)
+    nxt = time.gmtime(ts + 86400 * (3 if t.tm_wday == 4 else 1))
+    return nxt.tm_mon != t.tm_mon
+
+def momentum_update(symbols, tickers, path=MOM, n=NMOM):
+    """Rangliste der US-Aktien nach Momentum + Protokoll. Das Protokoll wächst nur und wird nie umgeschrieben."""
+    sp = symbols.get("^GSPC")
+    if not sp: return
+    asof = sp["date"]
+    rows = []
+    for t in tickers:
+        d = symbols.get(t)
+        if not d or "." in t or d["date"] != asof: continue      # nur US-Aktien mit Kurs vom selben Tag
+        s = momentum_score(d["c"])
+        if s is not None: rows.append((s, t, d))
+    if len(rows) < 100:
+        print("Momentum: zu wenige US-Aktien (%d), übersprungen" % len(rows)); return
+    rows.sort(key=lambda x: -x[0])
+    rank = [{"t": t, "n": d.get("name", ""), "s": round(s, 4), "p": d["c"][-1]} for s, t, d in rows[:n + 5]]
+    picks = rank[:n]
+    try:
+        mom = json.load(open(path, encoding="utf-8"))
+    except Exception:
+        mom = {"log": []}
+    log = mom.get("log", [])
+    last = log[-1] if log else None
+    neu = last is None or (asof != last["date"] and (month_end(asof) or asof - last["date"] > 35 * 86400))
+    allp = {t: d["c"][-1] for t, d in ((t, symbols.get(t)) for t in tickers) if d and d["date"] == asof}
+    if neu:
+        if last is not None:                                      # alten Eintrag abschließen
+            last["exit"] = {"date": asof, "sp": sp["c"][-1],
+                            "p": {x["t"]: allp.get(x["t"]) for x in last["picks"]}}
+        log.append({"date": asof, "sp": sp["c"][-1], "n": len(rows),
+                    "picks": [{"t": x["t"], "n": x["n"], "s": x["s"], "p": x["p"]} for x in picks], "exit": None})
+        print("Momentum: neuer Eintrag zum %s" % time.strftime("%d.%m.%Y", time.gmtime(asof)))
+    cur = log[-1]
+    now = {"date": asof, "sp": sp["c"][-1], "p": {x["t"]: allp.get(x["t"]) for x in cur["picks"]}}
+    json.dump({"generated": int(time.time()), "asof": asof, "universe": len(rows), "rank": rank, "now": now, "log": log},
+              open(path, "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))
+    print("Momentum: %d US-Aktien gerankt, %d Einträge im Protokoll" % (len(rows), len(log)))
 
 def main(fetch=get, pause=0.05, tickers=None, workers=4):
     tickers = tickers if tickers is not None else universe()
@@ -288,24 +339,10 @@ def main(fetch=get, pause=0.05, tickers=None, workers=4):
         print("ohne Daten (%d): %s" % (len(failed), ", ".join(failed)))
     missing_idx = [i for i in INDICES if i not in symbols]
     if len(stocks) < len(tickers) * 0.5 or len(stocks) < 30 or missing_idx:
-        print("FEHLER: zu wenig Daten (Indizes fehlen: %s). data.json bleibt unverändert." % missing_idx)
+        print("FEHLER: zu wenig Daten (Indizes fehlen: %s). Momentum-Liste bleibt unverändert." % missing_idx)
         sys.exit(1)
-    keep, liq_only = {}, []
-    checked = 0
-    for s in stocks:
-        d = symbols[s]
-        if len(d["c"]) < 225: continue
-        checked += 1
-        liq, trend = vorfilter(d)
-        if liq and trend: keep[s] = d
-        elif liq: liq_only.append(s)
-    for s in liq_only[:max(0, 12 - len(keep))]:      # damit die Beobachtungsliste nie leer ist
-        keep[s] = symbols[s]
-    for i in INDICES:
-        keep[i] = symbols[i]
-    print("geprüft: %d · gespeichert (Umsatz+Trend): %d" % (checked, len(keep) - len(INDICES)))
-    with open(OUT, "w", encoding="utf-8") as f:
-        json.dump({"generated": int(time.time()), "checked": checked, "symbols": keep}, f, separators=(",", ":"))
+    full = symbols
+    momentum_update(full, stocks)
 
 if __name__ == "__main__":
     main()

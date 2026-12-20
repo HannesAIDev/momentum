@@ -72,3 +72,25 @@ Europa: 77 Trades, Trefferquote 44.2 %, Ø 0.3 %
 USA: 227 Trades, Trefferquote 39.6 %, Ø 0.3 %
 
 Europa: 102 Trades, Trefferquote 44.1 %, Ø 0.4 %
+
+## Varianten im Vergleich
+
+Jede Variante wird in zwei Zeitraeumen gezeigt. Eine Aenderung ist nur glaubwuerdig, wenn sie in **beiden** Haelften besser ist als die Basis.
+
+| Variante | Zeitraum | Trades | Trefferquote | Ø pro Trade | Profit-Faktor |
+|---|---|---|---|---|---|
+| Basis (Regeln wie in der App) | gesamt | 274 | 42.7 % | 0.4 % | 1.26 |
+| Basis (Regeln wie in der App) | bis 2021 | 135 | 40.7 % | 0.4 % | 1.21 |
+| Basis (Regeln wie in der App) | ab 2022 | 139 | 44.6 % | 0.4 % | 1.32 |
+| Haltedauer 15 statt 10 Tage | gesamt | 272 | 39.7 % | 0.4 % | 1.22 |
+| Haltedauer 15 statt 10 Tage | bis 2021 | 134 | 37.3 % | 0.2 % | 1.13 |
+| Haltedauer 15 statt 10 Tage | ab 2022 | 138 | 42.0 % | 0.5 % | 1.32 |
+| Volumen mind. 2,0x statt 1,5x | gesamt | 96 | 40.6 % | 0.4 % | 1.28 |
+| Volumen mind. 2,0x statt 1,5x | bis 2021 | 51 | 39.2 % | 0.3 % | 1.19 |
+| Volumen mind. 2,0x statt 1,5x | ab 2022 | 45 | 42.2 % | 0.6 % | 1.38 |
+| Ziel 3x Risiko statt 2x | gesamt | 275 | 41.8 % | 0.5 % | 1.30 |
+| Ziel 3x Risiko statt 2x | bis 2021 | 135 | 40.0 % | 0.4 % | 1.27 |
+| Ziel 3x Risiko statt 2x | ab 2022 | 140 | 43.6 % | 0.5 % | 1.34 |
+| Ohne Ausstieg bei Schluss unter Widerstand | gesamt | 274 | 44.9 % | 0.3 % | 1.21 |
+| Ohne Ausstieg bei Schluss unter Widerstand | bis 2021 | 135 | 41.5 % | 0.3 % | 1.16 |
+| Ohne Ausstieg bei Schluss unter Widerstand | ab 2022 | 139 | 48.2 % | 0.4 % | 1.25 |

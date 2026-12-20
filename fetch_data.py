@@ -83,6 +83,8 @@ def wiki_list(url, minimum):
         raise ValueError("Tabelle nicht gefunden oder zu klein (%d Einträge, %d Tabellen)" % (len(out), len(p.tables)))
     return out
 
+US_FALLBACK = ['AAPL', 'MSFT', 'NVDA', 'AVGO', 'ORCL', 'CRM', 'ADBE', 'AMD', 'CSCO', 'ACN', 'IBM', 'INTU', 'NOW', 'QCOM', 'TXN', 'AMAT', 'MU', 'LRCX', 'KLAC', 'ADI', 'PANW', 'SNPS', 'CDNS', 'CRWD', 'ANET', 'INTC', 'APH', 'MSI', 'ROP', 'FTNT', 'ADSK', 'PLTR', 'DELL', 'HPQ', 'HPE', 'NTAP', 'STX', 'WDC', 'KEYS', 'TEL', 'GLW', 'FFIV', 'TYL', 'TDY', 'CDW', 'GDDY', 'FICO', 'SMCI', 'MPWR', 'ON', 'NXPI', 'MCHP', 'TER', 'ZBRA', 'TRMB', 'JBL', 'EPAM', 'GEN', 'AKAM', 'VRSN', 'IT', 'GRMN', 'ENPH', 'FSLR', 'APP', 'DDOG', 'ZS', 'WDAY', 'TEAM', 'MRVL', 'ARM', 'MSTR', 'SHOP', 'TTD', 'PAYX', 'CTSH', 'CPRT', 'GOOGL', 'GOOG', 'META', 'NFLX', 'DIS', 'CMCSA', 'T', 'VZ', 'TMUS', 'CHTR', 'EA', 'TTWO', 'WBD', 'PSKY', 'FOXA', 'FOX', 'NWSA', 'OMC', 'LYV', 'MTCH', 'AMZN', 'TSLA', 'HD', 'MCD', 'NKE', 'LOW', 'SBUX', 'BKNG', 'TJX', 'ORLY', 'AZO', 'ROST', 'MAR', 'HLT', 'CMG', 'YUM', 'DHI', 'LEN', 'NVR', 'PHM', 'GM', 'F', 'ABNB', 'EBAY', 'EXPE', 'LVS', 'WYNN', 'MGM', 'CZR', 'RCL', 'CCL', 'NCLH', 'ULTA', 'BBY', 'TSCO', 'POOL', 'DPZ', 'DRI', 'LKQ', 'GPC', 'KMX', 'APTV', 'BWA', 'HAS', 'TPR', 'RL', 'DECK', 'LULU', 'WSM', 'TOL', 'BLDR', 'UBER', 'DASH', 'MELI', 'PDD', 'WMT', 'PG', 'KO', 'PEP', 'COST', 'PM', 'MO', 'MDLZ', 'CL', 'KMB', 'GIS', 'SYY', 'KR', 'STZ', 'KDP', 'HSY', 'MKC', 'CAG', 'CPB', 'HRL', 'SJM', 'TSN', 'KHC', 'CHD', 'CLX', 'EL', 'TAP', 'BF-B', 'ADM', 'BG', 'TGT', 'DG', 'DLTR', 'KVUE', 'LW', 'MNST', 'CCEP', 'LLY', 'UNH', 'JNJ', 'ABBV', 'MRK', 'TMO', 'ABT', 'DHR', 'AMGN', 'PFE', 'ISRG', 'ELV', 'SYK', 'BSX', 'VRTX', 'REGN', 'MDT', 'CI', 'GILD', 'CVS', 'BMY', 'ZTS', 'HCA', 'MCK', 'COR', 'CAH', 'IDXX', 'EW', 'A', 'RMD', 'IQV', 'DXCM', 'GEHC', 'BIIB', 'MTD', 'WAT', 'STE', 'LH', 'DGX', 'ZBH', 'BAX', 'BDX', 'HOLX', 'PODD', 'ALGN', 'COO', 'WST', 'MOH', 'CNC', 'HUM', 'VTRS', 'INCY', 'TECH', 'CRL', 'RVTY', 'MRNA', 'HSIC', 'DVA', 'UHS', 'SOLV', 'MEDP', 'AZN', 'BRK-B', 'JPM', 'V', 'MA', 'BAC', 'WFC', 'GS', 'MS', 'AXP', 'C', 'SCHW', 'BLK', 'SPGI', 'MCO', 'CME', 'ICE', 'PGR', 'CB', 'MMC', 'AON', 'TRV', 'AIG', 'MET', 'PRU', 'ALL', 'AFL', 'HIG', 'USB', 'PNC', 'TFC', 'COF', 'BK', 'STT', 'NTRS', 'FITB', 'HBAN', 'RF', 'KEY', 'CFG', 'MTB', 'SYF', 'PYPL', 'FI', 'FISV', 'FIS', 'GPN', 'CPAY', 'NDAQ', 'CBOE', 'MSCI', 'TROW', 'BEN', 'IVZ', 'AMP', 'RJF', 'L', 'CINF', 'WRB', 'ACGL', 'AJG', 'BRO', 'WTW', 'EG', 'ERIE', 'GL', 'AIZ', 'PFG', 'FDS', 'COIN', 'HOOD', 'IBKR', 'APO', 'KKR', 'BX', 'XYZ', 'GE', 'CAT', 'RTX', 'HON', 'UNP', 'BA', 'DE', 'LMT', 'UPS', 'ETN', 'ADP', 'GD', 'NOC', 'ITW', 'EMR', 'MMM', 'PH', 'CTAS', 'TT', 'WM', 'RSG', 'CSX', 'NSC', 'FDX', 'JCI', 'CARR', 'OTIS', 'PCAR', 'CMI', 'PWR', 'URI', 'VRSK', 'FAST', 'ODFL', 'DAL', 'UAL', 'LUV', 'GWW', 'AME', 'ROK', 'XYL', 'DOV', 'FTV', 'IR', 'WAB', 'HWM', 'TDG', 'AXON', 'LHX', 'TXT', 'HII', 'LDOS', 'J', 'PNR', 'SWK', 'SNA', 'CHRW', 'EXPD', 'JBHT', 'NDSN', 'IEX', 'MAS', 'ALLE', 'AOS', 'LII', 'GEV', 'VLTO', 'EME', 'FIX', 'ONTO', 'NVT', 'EXP', 'FND', 'OC', 'BLD', 'XOM', 'CVX', 'COP', 'EOG', 'SLB', 'OXY', 'PSX', 'MPC', 'VLO', 'WMB', 'KMI', 'OKE', 'HAL', 'BKR', 'FANG', 'DVN', 'CTRA', 'EQT', 'APA', 'TRGP', 'EXE', 'TPL', 'LIN', 'SHW', 'ECL', 'APD', 'FCX', 'NEM', 'DD', 'DOW', 'CTVA', 'NUE', 'VMC', 'MLM', 'PPG', 'IFF', 'LYB', 'ALB', 'MOS', 'CF', 'STLD', 'PKG', 'IP', 'AMCR', 'BALL', 'AVY', 'SW', 'NEE', 'SO', 'DUK', 'CEG', 'SRE', 'AEP', 'D', 'EXC', 'XEL', 'ED', 'PEG', 'WEC', 'EIX', 'ETR', 'DTE', 'PPL', 'AEE', 'CMS', 'CNP', 'FE', 'ATO', 'NI', 'LNT', 'EVRG', 'PNW', 'NRG', 'VST', 'AWK', 'PLD', 'AMT', 'EQIX', 'WELL', 'SPG', 'PSA', 'O', 'DLR', 'CCI', 'VICI', 'CBRE', 'CSGP', 'AVB', 'EQR', 'EXR', 'IRM', 'SBAC', 'INVH', 'MAA', 'ESS', 'UDR', 'KIM', 'REG', 'HST', 'CPT', 'FRT', 'BXP', 'ARE', 'VTR', 'DOC', 'WY']
+
 ALT_CSV = {"S&P 500": "https://raw.githubusercontent.com/datasets/s-and-p-500-companies/main/data/constituents.csv"}
 
 def csv_list(url, minimum):
@@ -116,9 +118,14 @@ def universe():
         json.dump(us, open(UNI, "w"))
     else:
         try:
-            us = json.load(open(UNI)); notes.append("verwende gespeicherte Liste (%d)" % len(us))
+            cached = json.load(open(UNI)); notes.append("gespeicherte Liste (%d)" % len(cached))
         except Exception:
-            us = []
+            cached = []
+        if len(us) < 400:                          # Quellen unvollständig: Zwischenspeicher + feste Liste ergänzen
+            us = us + cached + (list(US_FALLBACK) if len(set(us + cached)) < 400 else [])
+            if len(set(us)) >= 400 and not cached:
+                notes.append("feste US-Liste im Programm (%d)" % len(US_FALLBACK))
+        us = list(dict.fromkeys(us))
     print("Listen:", "; ".join(notes))
     return list(dict.fromkeys(us + europe_universe()))
 

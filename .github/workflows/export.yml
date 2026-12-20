@@ -1,0 +1,25 @@
+name: Kursdaten exportieren
+on:
+  workflow_dispatch:           # nur manuell starten
+permissions:
+  contents: write
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pypdf
+      - run: python export_data.py
+      - run: ls -la kursdaten_* symbole.csv
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kursdaten
+          path: |
+            kursdaten_usa.csv.gz
+            kursdaten_europa.csv.gz
+            symbole.csv
+          retention-days: 14

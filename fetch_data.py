@@ -27,37 +27,60 @@ WIKI = {"S&P 500": ("https://en.wikipedia.org/wiki/List_of_S%26P_500_companies",
         "NASDAQ 100": ("https://en.wikipedia.org/wiki/Nasdaq-100", 80)}
 
 class Constituents(html.parser.HTMLParser):
-    """Liest die erste Spalte der Tabelle mit id="constituents"."""
+    """Liest von jeder Tabelle der Seite die erste Spalte (egal wie die Tabelle heißt)."""
     def __init__(self):
-        super().__init__(); self.on = False; self.depth = 0; self.col = -1; self.cell = None; self.out = []
+        super().__init__(); self.tables = []; self.cur = None; self.col = -1; self.cell = None
     def handle_starttag(self, tag, attrs):
-        a = dict(attrs)
-        if tag == "table" and a.get("id") == "constituents": self.on = True; self.depth = 1; return
-        if not self.on: return
-        if tag == "table": self.depth += 1
+        if tag == "table": self.cur = []
+        elif self.cur is None: return
         elif tag == "tr": self.col = -1
-        elif tag in ("td", "th"): self.col += 1; self.cell = [] if self.col == 0 else None
+        elif tag in ("td", "th"):
+            self.col += 1; self.cell = [] if self.col == 0 else None
     def handle_endtag(self, tag):
-        if not self.on: return
+        if self.cur is None: return
         if tag == "table":
-            self.depth -= 1
-            if self.depth == 0: self.on = False
+            self.tables.append(self.cur); self.cur = None
         elif tag in ("td", "th") and self.cell is not None:
-            self.out.append("".join(self.cell).strip()); self.cell = None
+            self.cur.append("".join(self.cell).strip()); self.cell = None
     def handle_data(self, data):
-        if self.on and self.cell is not None: self.cell.append(data)
+        if self.cur is not None and self.cell is not None: self.cell.append(data)
+
+WIKI_UA = "breakout-scanner/1.0 (https://github.com/HannesAIDev/breakout; private use)"
+
+def wiki_html(page):
+    """Seite als HTML holen, drei Wege nacheinander. Gibt (html, fehlerliste) zurück."""
+    urls = ["https://en.wikipedia.org/wiki/" + page,
+            "https://en.wikipedia.org/api/rest_v1/page/html/" + page,
+            "https://en.wikipedia.org/w/api.php?action=parse&format=json&formatversion=2&prop=text&page=" + page]
+    errs = []
+    for k, u in enumerate(urls):
+        try:
+            req = urllib.request.Request(u, headers={"User-Agent": WIKI_UA, "Accept": "*/*"})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                body = r.read().decode("utf-8", "replace")
+            if k == 2: body = json.loads(body)["parse"]["text"]
+            return body, errs
+        except Exception as e:
+            errs.append("%s: %s" % (u.split("/")[2] + u[u.index("/", 8):][:30], e))
+    return None, errs
 
 def wiki_list(url, minimum):
-    req = urllib.request.Request(url, headers={"User-Agent": "breakout-scanner/1.0 (GitHub Actions)"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        p = Constituents(); p.feed(r.read().decode("utf-8", "replace"))
+    page = url.rsplit("/", 1)[1]
+    body, errs = wiki_html(page)
+    if body is None:
+        raise ValueError("Seite nicht ladbar (%s)" % " | ".join(errs))
+    p = Constituents(); p.feed(body)
+    best = []
+    for t in p.tables:
+        if t and t[0].strip().lower() in ("symbol", "ticker", "ticker symbol"):
+            if len(t) > len(best): best = t
     out = []
-    for x in p.out:
+    for x in best[1:]:
         x = x.split()[0].replace(".", "-") if x.split() else ""
-        if x and x.upper() not in ("SYMBOL", "TICKER") and x.replace("-", "").isalnum():
+        if x and x.replace("-", "").isalnum():
             out.append(x)
     if len(out) < minimum:
-        raise ValueError("zu wenige Einträge (%d)" % len(out))
+        raise ValueError("Tabelle nicht gefunden oder zu klein (%d Einträge, %d Tabellen)" % (len(out), len(p.tables)))
     return out
 
 def universe():
